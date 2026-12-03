@@ -8,6 +8,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+from bankruptcy import ui
 from bankruptcy.config import FIGURES_DIR
 from bankruptcy.features import definition, meaning
 from bankruptcy.predict import BankruptcyPredictor
@@ -15,6 +16,7 @@ from bankruptcy.predict import BankruptcyPredictor
 st.set_page_config(page_title="Bankruptcy Risk Predictor", page_icon="📊", layout="wide")
 
 RAISES, LOWERS = "#e34948", "#2a78d6"
+ui.inject_styles()
 
 
 @st.cache_resource
@@ -39,8 +41,9 @@ def pct(p):
 # ===========================================================
 with st.sidebar:
     st.header("Prediction horizon")
-    years = st.radio("Predict bankruptcy…", predictor.horizons, format_func=years_label,
-                     label_visibility="collapsed")
+    with st.container(key="horizon"):
+        years = st.radio("Predict bankruptcy…", predictor.horizons, format_func=years_label,
+                         label_visibility="collapsed")
     m = META["horizons"][str(years)]
     test = m["metrics"]["test"]
 
@@ -63,22 +66,25 @@ with st.sidebar:
 
     st.divider()
     st.subheader("Empty boxes mean…")
-    missing_mode = st.radio(
-        "Empty boxes mean",
-        ["I don't know the value", "Not reported in the accounts"],
-        label_visibility="collapsed",
-        help="In this data, a value missing from a company's accounts is often a warning sign "
-             "(for example, no sales figure for last year). If you simply don't know a value, keep the first "
-             "option: the model then uses a typical value instead.",
-    )
+    with st.container(key="missing"):
+        missing_mode = st.radio(
+            "Empty boxes mean",
+            ["I don't know the value", "Not reported in the accounts"],
+            label_visibility="collapsed",
+            help="In this data, a value missing from a company's accounts is often a warning sign "
+                 "(for example, no sales figure for last year). If you simply don't know a value, keep the first "
+                 "option: the model then uses a typical value instead.",
+        )
     FILL = missing_mode == "I don't know the value"
 
 
-st.title("📊 Bankruptcy Risk Predictor")
-st.write(
+ui.hero(
+    "📊 Bankruptcy Risk Predictor",
     "Enter a company's financial ratios to estimate the probability that it goes bankrupt "
-    f"**{years_label(years)}**. Models are LightGBM gradient-boosted trees trained on "
-    "43,405 financial statements of Polish companies (UCI Machine Learning Repository)."
+    f"<b>{years_label(years)}</b>. Models are LightGBM gradient-boosted trees trained on "
+    "43,405 financial statements of Polish companies (UCI Machine Learning Repository).",
+    [f"🗓️ {years_label(years)}", f"🎯 {len(m['features'])} key ratios",
+     f"🚩 Flags at ≥ {m['threshold']:.0%}", f"📈 ROC-AUC {test['roc_auc']:.2f}"],
 )
 
 tab_one, tab_batch, tab_about = st.tabs(["🏢 Single company", "📁 Batch scoring (CSV)", "ℹ️ How it works"])
@@ -95,101 +101,108 @@ with tab_one:
         for f in META["horizons"][str(h)]["features"]:
             st.session_state[f"in_{h}_{f}"] = values.get(f)
 
-    left, right = st.columns([3, 2])
-    with left:
-        st.selectbox(
-            "Start from",
-            ["Blank form", *m["examples"].keys()],
-            key=f"example_{years}",
-            on_change=fill_example,
-            args=(years,),
-            help="Examples are real companies from the test set, which the model never saw in training.",
-        )
-    with right:
-        st.write("")
-        st.caption("Leave a box empty if you don't know the value. The sidebar sets how empty boxes are treated.")
-
-    inputs = {}
-    cols = st.columns(2)
-    for i, f in enumerate(feats):
-        s = m["feature_stats"][f]
-        key = f"in_{years}_{f}"
-        default = {} if key in st.session_state else {"value": None}   # examples fill session_state
-        with cols[i % 2]:
-            inputs[f] = st.number_input(
-                f"{meaning(f)} ({f})",
-                **default,
-                format="%.4f",
-                key=key,
-                placeholder="unknown",
-                help=f"**{definition(f)}**  \nTypical range: {s['p05']:,.3f} to {s['p95']:,.3f} "
-                     f"(median {s['median']:,.3f})",
+    with st.container(key="card_form"):
+        left, right = st.columns([3, 2], vertical_alignment="bottom")
+        with left:
+            st.selectbox(
+                "Start from",
+                ["Blank form", *m["examples"].keys()],
+                key=f"example_{years}",
+                on_change=fill_example,
+                args=(years,),
+                help="Examples are real companies from the test set, which the model never saw in training.",
             )
+        with right:
+            st.caption("Leave a box empty if you don't know the value. The sidebar sets how empty boxes are treated.")
 
-    if st.button("Predict bankruptcy risk", type="primary", use_container_width=True):
+        progress_slot = st.empty()
+        inputs = {}
+        cols = st.columns(2, gap="medium")
+        for i, f in enumerate(feats):
+            s = m["feature_stats"][f]
+            key = f"in_{years}_{f}"
+            default = {} if key in st.session_state else {"value": None}   # examples fill session_state
+            with cols[i % 2]:
+                inputs[f] = st.number_input(
+                    f"{meaning(f)} ({f})",
+                    **default,
+                    format="%.4f",
+                    key=key,
+                    placeholder="unknown",
+                    help=f"**{definition(f)}**  \nTypical range: {s['p05']:,.3f} to {s['p95']:,.3f} "
+                         f"(median {s['median']:,.3f})",
+                )
+        with progress_slot:
+            ui.filled_bar(sum(v is not None for v in inputs.values()), len(feats))
+
+    if st.button("Predict bankruptcy risk", type="primary", width="stretch"):
         res = predictor.predict(years, inputs, fill_missing=FILL).iloc[0]
         p, level = res["bankruptcy_probability"], res["risk_level"]
         n_missing = sum(v is None for v in inputs.values())
 
-        st.divider()
-        a, b, c = st.columns(3)
-        a.metric("Bankruptcy probability", pct(p))
-        b.metric("Decision threshold", f"{m['threshold']:.0%}")
-        c.metric("Risk level", level)
-        st.progress(min(float(p), 1.0))
+        with st.container(key="card_result"):
+            ui.risk_meter(p, pct(p), level, m["risk_bands"]["medium"], m["threshold"])
+            a, b, c = st.columns(3)
+            a.metric("Bankruptcy probability", pct(p))
+            b.metric("Decision threshold", f"{m['threshold']:.0%}")
+            c.metric("Risk level", level)
 
-        if level == "High":
-            st.error(f"⚠️ **Likely to go bankrupt {years_label(years)}.** "
-                     f"The probability is above the {m['threshold']:.0%} threshold.")
-        elif level == "Medium":
-            st.warning(f"🟠 **Watch closely.** The probability is below the {m['threshold']:.0%} threshold, "
-                       f"but above {m['risk_bands']['medium']:.0%}, so this company is not clearly safe.")
-        else:
-            st.success(f"✅ **Not likely to go bankrupt {years_label(years)}.** "
-                       f"For comparison, about {m['base_rate']:.1%} of companies in the data went bankrupt.")
-        if n_missing and FILL:
-            st.caption(f"{n_missing} of {len(feats)} boxes were empty and filled with typical values.")
-        elif n_missing:
-            st.caption(f"{n_missing} of {len(feats)} boxes were empty and treated as not reported. "
-                       "Missing values are often a warning sign in this data, so they can raise the risk.")
+            if level == "High":
+                st.error(f"⚠️ **Likely to go bankrupt {years_label(years)}.** "
+                         f"The probability is above the {m['threshold']:.0%} threshold.")
+            elif level == "Medium":
+                st.warning(f"🟠 **Watch closely.** The probability is below the {m['threshold']:.0%} threshold, "
+                           f"but above {m['risk_bands']['medium']:.0%}, so this company is not clearly safe.")
+            else:
+                st.success(f"✅ **Not likely to go bankrupt {years_label(years)}.** "
+                           f"For comparison, about {m['base_rate']:.1%} of companies in the data went bankrupt.")
+            if n_missing and FILL:
+                st.caption(f"{n_missing} of {len(feats)} boxes were empty and filled with typical values.")
+            elif n_missing:
+                st.caption(f"{n_missing} of {len(feats)} boxes were empty and treated as not reported. "
+                           "Missing values are often a warning sign in this data, so they can raise the risk.")
 
-        st.subheader("Why this result?")
-        ex = predictor.explain(years, inputs, fill_missing=FILL)
-        top = ex.head(10).copy()
-        top["effect"] = top["contribution"].map(lambda v: "Raises risk" if v > 0 else "Lowers risk")
-        top["label"] = top["meaning"] + " (" + top["feature"] + ")"
-        top["shown_value"] = [
-            "not reported" if pd.isna(v) else
-            (f"typical value {v:,.4f}" if inputs[f] is None else f"{v:,.4f}")
-            for f, v in zip(top["feature"], top["value"])
-        ]
-        chart = (
-            alt.Chart(top)
-            .mark_bar(cornerRadiusEnd=4, size=18)
-            .encode(
-                x=alt.X("contribution:Q", title="Push on the risk score (log-odds)"),
-                y=alt.Y("label:N", sort=None, title=None, axis=alt.Axis(labelLimit=380)),
-                color=alt.Color("effect:N", scale=alt.Scale(domain=["Raises risk", "Lowers risk"],
-                                                            range=[RAISES, LOWERS]),
-                                legend=alt.Legend(title=None, orient="top")),
-                tooltip=[alt.Tooltip("label:N", title="Ratio"),
-                         alt.Tooltip("shown_value:N", title="Value entered"),
-                         alt.Tooltip("contribution:Q", title="Push", format="+.3f")],
+        with st.container(key="card_reasons"):
+            st.subheader("Why this result?")
+            ex = predictor.explain(years, inputs, fill_missing=FILL)
+            top = ex.head(10).copy()
+            top["effect"] = top["contribution"].map(lambda v: "Raises risk" if v > 0 else "Lowers risk")
+            top["label"] = top["meaning"] + " (" + top["feature"] + ")"
+            top["shown_value"] = [
+                "not reported" if pd.isna(v) else
+                (f"typical value {v:,.4f}" if inputs[f] is None else f"{v:,.4f}")
+                for f, v in zip(top["feature"], top["value"])
+            ]
+            hover = alt.selection_point(fields=["label"], on="pointerover", clear="pointerout")
+            chart = (
+                alt.Chart(top)
+                .mark_bar(cornerRadiusEnd=6, size=20, cursor="pointer")
+                .encode(
+                    x=alt.X("contribution:Q", title="Push on the risk score (log-odds)"),
+                    y=alt.Y("label:N", sort=None, title=None, axis=alt.Axis(labelLimit=470)),
+                    color=alt.Color("effect:N", scale=alt.Scale(domain=["Raises risk", "Lowers risk"],
+                                                                range=[RAISES, LOWERS]),
+                                    legend=alt.Legend(title=None, orient="top")),
+                    opacity=alt.condition(hover, alt.value(1.0), alt.value(0.35)),
+                    tooltip=[alt.Tooltip("label:N", title="Ratio"),
+                             alt.Tooltip("shown_value:N", title="Value entered"),
+                             alt.Tooltip("contribution:Q", title="Push", format="+.3f")],
+                )
+                .add_params(hover)
+                .properties(height=36 * len(top), background="transparent")
             )
-            .properties(height=36 * len(top))
-        )
-        st.altair_chart(chart, use_container_width=True)
+            st.altair_chart(chart, width="stretch")
 
-        up = ex[ex["contribution"] > 0].head(1)
-        down = ex[ex["contribution"] < 0].head(1)
-        notes = []
-        if len(up):
-            notes.append(f"The biggest factor **raising** the risk is *{up.iloc[0]['meaning'].lower()}* ({up.iloc[0]['feature']}).")
-        if len(down):
-            notes.append(f"The biggest factor **lowering** the risk is *{down.iloc[0]['meaning'].lower()}* ({down.iloc[0]['feature']}).")
-        st.markdown(" ".join(notes))
-        st.caption("Each bar is a SHAP value: how much that ratio moved this company's score away from the "
-                   "average company. Red bars push towards bankruptcy, blue bars push away from it.")
+            up = ex[ex["contribution"] > 0].head(1)
+            down = ex[ex["contribution"] < 0].head(1)
+            notes = []
+            if len(up):
+                notes.append(f"The biggest factor **raising** the risk is *{up.iloc[0]['meaning'].lower()}* ({up.iloc[0]['feature']}).")
+            if len(down):
+                notes.append(f"The biggest factor **lowering** the risk is *{down.iloc[0]['meaning'].lower()}* ({down.iloc[0]['feature']}).")
+            st.markdown(" ".join(notes))
+            st.caption("Each bar is a SHAP value: how much that ratio moved this company's score away from the "
+                       "average company. Red bars push towards bankruptcy, blue bars push away from it.")
 
 # ===========================================================
 # Batch scoring
@@ -197,6 +210,11 @@ with tab_one:
 with tab_batch:
     all_feats = sorted({f for h in predictor.horizons for f in predictor.features(h)},
                        key=lambda f: int(f[4:]))
+    ui.steps([
+        ("Download the template", "A CSV with one column per ratio, plus an optional company name."),
+        ("Fill in your companies", "One row per company. Empty cells follow the sidebar setting."),
+        ("Upload and download", "Get probabilities and verdicts for all five horizons."),
+    ])
     st.write("Score many companies at once for **all five horizons**. Upload a CSV with one row per company. "
              "Columns are the ratio names (`Attr1` … `Attr64`). An optional `company` column is kept as the label. "
              "Missing columns or empty cells follow the sidebar setting for empty boxes.")
@@ -211,7 +229,7 @@ with tab_batch:
             r = predictor.predict(h, df, fill_missing=FILL)
             out[f"probability_{h}y"] = r["bankruptcy_probability"].round(4).values
             out[f"prediction_{h}y"] = r["prediction"].values
-        st.dataframe(out, use_container_width=True, hide_index=True)
+        st.dataframe(out, width="stretch", hide_index=True)
         st.download_button("Download results", out.to_csv(index=False), "bankruptcy_predictions.csv", "text/csv")
 
 # ===========================================================
@@ -240,12 +258,14 @@ covers a different gap between the financial statements and the bankruptcy outco
     ) + """
 
 ### How the models were built
-1. **Split.** 85% of companies for training, 15% locked away for the final test.
-2. **Pick the ratios.** Cross-validation on the training part ranks all 64 ratios, and the top 20 are kept.
-3. **Tune.** Optuna tries 40 LightGBM settings and keeps the one with the best cross-validated precision-recall score.
-4. **Calibrate and set the threshold.** Out-of-fold predictions turn raw scores into honest probabilities and pick the threshold with the best F1.
-5. **Test once** on the locked-away 15%.
 """)
+    ui.steps([
+        ("Split", "85% of companies for training, 15% locked away for the final test."),
+        ("Pick the ratios", "Cross-validation on the training part ranks all 64 ratios, and the top 20 are kept."),
+        ("Tune", "Optuna tries 40 LightGBM settings and keeps the one with the best cross-validated precision-recall score."),
+        ("Calibrate and set the threshold", "Out-of-fold predictions turn raw scores into honest probabilities and pick the threshold with the best F1."),
+        ("Test once", "On the locked-away 15%."),
+    ])
     st.markdown("### Test results")
     rows = []
     for h, mm in sorted(META["horizons"].items(), key=lambda kv: int(kv[0])):
@@ -253,7 +273,7 @@ covers a different gap between the financial statements and the bankruptcy outco
         rows.append({"Horizon": years_label(int(h)), "Threshold": f"{mm['threshold']:.2f}",
                      "Recall": f"{t['recall']:.2f}", "Precision": f"{t['precision']:.2f}",
                      "F1": f"{t['f1']:.2f}", "ROC-AUC": f"{t['roc_auc']:.2f}", "PR-AUC": f"{t['pr_auc']:.2f}"})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
     fig_cmp = Path(FIGURES_DIR) / "old_vs_new.png"
     if fig_cmp.exists():

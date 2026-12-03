@@ -1,6 +1,21 @@
 [theme]
 base = "light"
-primaryColor = "#2a78d6"
+primaryColor = "#4f5bd5"
+backgroundColor = "#f4f6fc"
+secondaryBackgroundColor = "#eef1fa"
+textColor = "#101a33"
+borderColor = "#dde3f1"
+baseRadius = "12px"
+buttonRadius = "12px"
+showWidgetBorder = true
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+
+[theme.sidebar]
+backgroundColor = "#111a3a"
+secondaryBackgroundColor = "#1c2750"
+textColor = "#e8ecff"
+borderColor = "#2c3a6e"
+primaryColor = "#8c9bff"
 
 [server]
 headless = true
