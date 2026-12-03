@@ -1,5 +1,7 @@
 # 📊 Bankruptcy Risk Predictor
 
+🚀 **[Live demo](https://38oapp4x3f3psxrpqoyex6x.streamlit.app/)**: try the app in your browser, nothing to install.
+
 Predict whether a company will go bankrupt **1, 2, 3, 4 or 5 years ahead** from its financial ratios.
 The project uses LightGBM models trained on 43,405 financial statements of Polish companies, explains every
 prediction, and includes an interactive Streamlit app.
